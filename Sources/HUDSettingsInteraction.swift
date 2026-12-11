@@ -1,7 +1,7 @@
 import AppKit
 import UniformTypeIdentifiers
 
-/// The native panels Settings opens (theme colour wheel, center logo import)
+/// The native panels Settings opens (theme colour wheel, center logo import, boot sound import)
 /// and the shortcut-capture bridge. Pointer, keyboard and accessibility
 /// routing belong to the shared design canvas (HUDDesignCanvas).
 final class HUDSettingsInteraction: NSObject {
@@ -14,8 +14,9 @@ final class HUDSettingsInteraction: NSObject {
     private var logoPanel: NSOpenPanel?
     private var logoImportGeneration = 0
     private static let logoImportQueue = DispatchQueue(label: "EndfieldHUD.logo-import", qos: .utility)
+    private var bootSoundPanel: NSOpenPanel?
     var isInputLocked: Bool { isPresentingPanel }
-    var isPresentingPanel: Bool { colorPanel != nil || logoPanel != nil }
+    var isPresentingPanel: Bool { colorPanel != nil || logoPanel != nil || bootSoundPanel != nil }
     var isCapturingShortcut: Bool { active && canvas.isCapturingShortcut }
 
     init(canvas: HUDSettingsCanvas, host: NSView) {
@@ -24,6 +25,7 @@ final class HUDSettingsInteraction: NSObject {
         canvas.onChooseColor = { [weak self] in self?.chooseColor($0) }
         canvas.onChooseLogo = { [weak self] in self?.chooseLogo() }
         canvas.onLogoSelection = { [weak self] in self?.logoImportGeneration += 1 }
+        canvas.onChooseBootSound = { [weak self] in self?.chooseBootSound() }
         canvas.onCaptureChanged = { [weak self] _ in self?.host?.window?.makeFirstResponder(self?.host) }
     }
     deinit {
@@ -37,6 +39,7 @@ final class HUDSettingsInteraction: NSObject {
     func deactivate() {
         active = false; logoImportGeneration += 1
         logoPanel?.cancel(nil); logoPanel = nil
+        bootSoundPanel?.cancel(nil); bootSoundPanel = nil
         dismissColorPanel()
     }
     /// The host's capture monitor: the chord is consumed before key equivalents.
@@ -91,6 +94,32 @@ final class HUDSettingsInteraction: NSObject {
                     case .failure(let error): self.canvas.showImportError(error.localizedDescription)
                     }
                 }
+            }
+        }
+    }
+    /// Opens an MP3/WAV picker as a sheet and copies the chosen file into the boot sound store.
+    /// The import runs inline because the file is small; Cancel leaves the setting as it was.
+    private func chooseBootSound() {
+        guard active, !isPresentingPanel, let window = host?.window else { return }
+        onLock?()
+        let panel = NSOpenPanel(); bootSoundPanel = panel
+        if #available(macOS 11.0, *) { panel.allowedContentTypes = [.mp3, .wav] }
+        else { panel.allowedFileTypes = ["mp3", "wav"] }
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false; panel.canChooseFiles = true
+        panel.title = L10n.text("Boot sound", "启动音效")
+        panel.level = NSWindow.Level(rawValue: window.level.rawValue + 1)
+        panel.beginSheetModal(for: window) { [weak self, weak panel] response in
+            guard let self, self.bootSoundPanel === panel else { return }
+            let url = response == .OK ? panel?.url : nil
+            self.bootSoundPanel = nil
+            self.host?.window?.makeFirstResponder(self.host)
+            guard let url, self.active else { return }
+            do {
+                let fileName = try HUDBootSoundStore.shared.importFile(from: url)
+                self.canvas.setBootSound(fileName: fileName)
+            } catch {
+                self.canvas.showImportError(error.localizedDescription)
             }
         }
     }

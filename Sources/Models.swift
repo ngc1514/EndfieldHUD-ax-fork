@@ -89,6 +89,10 @@ struct AppConfiguration: Equatable {
     var recordingMode = false
     /// A short terminal sequence on the first open of the day (spec §3.28).
     var dailyBootLog = true
+    /// System > Boot sound: the copied file's name in the boot sound store, or nil.
+    var bootSoundFile: String? = nil
+    /// The copied file was found missing; the Boot sound row shows "File not found" until cleared.
+    var bootSoundFileMissing = false
     /// Low disk, memory pressure and overheating warnings (spec §3.29).
     var facilityAlerts = true
     /// Display > Close hint, the row below Battery alert: the "ESC / hotkey /
@@ -180,7 +184,8 @@ enum HUDSettingsScope: CaseIterable {
         switch self {
         case .system:
             return [Field(\.language), Field(\.launchAtLogin), Field(\.closeOnFocusLost), Field(\.openOnActiveDisplay),
-                    Field(\.hudDisplayUUID), Field(\.hudDisplayName)]
+                    Field(\.hudDisplayUUID), Field(\.hudDisplayName),
+                    Field(\.bootSoundFile), Field(\.bootSoundFileMissing)]
         case .display:
             return [Field(\.hudScale), Field(\.hudOffsetX), Field(\.hudOffsetY), Field(\.parallaxIntensity),
                     Field(\.perspectiveIntensity), Field(\.backgroundDarkness), Field(\.blurAmount), Field(\.theme),
@@ -312,6 +317,8 @@ final class ConfigurationStore {
             summonHotkeyEnabled: Self.bool(defaults, "summonHotkeyEnabled", fallback: true),
             recordingMode: Self.bool(defaults, "recordingMode", fallback: false),
             dailyBootLog: Self.bool(defaults, "dailyBootLog", fallback: true),
+            bootSoundFile: defaults.string(forKey: "bootSoundFile"),
+            bootSoundFileMissing: Self.bool(defaults, "bootSoundFileMissing", fallback: false),
             facilityAlerts: Self.bool(defaults, "facilityAlerts", fallback: true),
             showsCloseHint: Self.bool(defaults, "showsCloseHint", fallback: true)
         ).normalized
@@ -369,6 +376,8 @@ final class ConfigurationStore {
         defaults.set(next.summonHotkeyEnabled, forKey: "summonHotkeyEnabled")
         defaults.set(next.recordingMode, forKey: "recordingMode")
         defaults.set(next.dailyBootLog, forKey: "dailyBootLog")
+        defaults.set(next.bootSoundFile, forKey: "bootSoundFile")
+        defaults.set(next.bootSoundFileMissing, forKey: "bootSoundFileMissing")
         defaults.set(next.facilityAlerts, forKey: "facilityAlerts")
         defaults.set(next.showsCloseHint, forKey: "showsCloseHint")
         ReleaseFallback.save(next, to: defaults)
