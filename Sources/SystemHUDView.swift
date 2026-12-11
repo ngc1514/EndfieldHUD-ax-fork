@@ -3633,6 +3633,8 @@ final class SystemHUDView: NSView, HUDControlFeedbackHost {
     var playsBootLogOnOpen = false {
         didSet { withoutActions { moduleContent?.layer.opacity = playsBootLogOnOpen ? 0 : 1 } }
     }
+    /// Called when the day's boot log starts playing.
+    var onBootLogStart: (() -> Void)?
 
     private func installFacilityLayers() {
         facilityBanner.layer.zPosition = 1000
@@ -3737,6 +3739,7 @@ final class SystemHUDView: NSView, HUDControlFeedbackHost {
             playsBootLogOnOpen = false
             withoutActions { moduleContent.layer.opacity = 0 }
             bootLog.play(bootLogLines(), version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.3.0")
+            onBootLogStart?()
             updateButtonStates()
         } else {
             if playsBootLogOnOpen { playsBootLogOnOpen = false }

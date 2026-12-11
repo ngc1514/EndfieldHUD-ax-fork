@@ -76,6 +76,9 @@ final class OverlayController: NSObject {
         if let calendarDocuments { calendarDocuments.drainPendingWrites(timeout: 3, completion: finished) } else { finished(true) }
     }
     private var systemView: SystemHUDView?
+    private let bootSound = HUDBootSoundPlayer()
+    /// Seconds between the boot log starting and the boot sound playing.
+    private static let bootSoundDelay: TimeInterval = 0.5
     private var latestBatterySnapshot: BatterySnapshot = .unavailable
     private var projection: ProjectionController?
     private var projectionHandoff = false
@@ -958,6 +961,13 @@ final class OverlayController: NSObject {
             armTransitionDeadline(after: HUDSourceWatchView.backdropPreparationTimeout + SystemHUDView.entranceDuration + 0.2) { [weak self] in
                 self?.finishSystemOpening(token)
             }
+            view.onBootLogStart = { [weak self, weak view] in
+                guard let self, let view, self.systemView === view else { return }
+                // The controller owns the timer, so the sound still plays if the HUD closes first.
+                DispatchQueue.main.asyncAfter(deadline: .now() + Self.bootSoundDelay) { [weak self] in
+                    self?.playBootSound()
+                }
+            }
             view.playsBootLogOnOpen = consumeDailyBootLog()
             view.animateEntrance(ready: { [weak self, weak view] in
                 guard let self, let view, self.systemView === view,
@@ -1107,6 +1117,13 @@ final class OverlayController: NSObject {
         guard UserDefaults.standard.string(forKey: key) != today else { return false }
         UserDefaults.standard.set(today, forKey: key)
         return true
+    }
+
+    /// Plays the day's boot sound. A missing copy resets the setting to no file.
+    private func playBootSound() {
+        if bootSound.play(fileName: configuration.bootSoundFile) == .missing {
+            settingsController?.markBootSoundMissing()
+        }
     }
 
     private func finishSystemOpening(_ token: Int) {

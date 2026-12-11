@@ -13,6 +13,11 @@ final class HUDSettingsCanvas: HUDDesignCanvas {
     /// Display > HUD elements > Edit position and size: the HUD places its title,
     /// Sanity gauge and alert tags by drag, with a Cancel / Confirm strip.
     var onEditOverlay: (() -> Void)?
+    /// System > Boot sound > Choose audio file…: the interaction shows the open panel.
+    var onChooseBootSound: (() -> Void)?
+    private let bootSoundStore = HUDBootSoundStore.shared
+    /// The test player behind System > Boot sound's play button. Released with the HUD.
+    private lazy var bootSoundPreview = HUDBootSoundPlayer(store: bootSoundStore)
     private let controller: HUDSettingsController
     private let displayProvider: () -> [HUDDisplayDescriptor]
     private var displays: [HUDDisplayDescriptor] = []
@@ -83,6 +88,8 @@ final class HUDSettingsCanvas: HUDDesignCanvas {
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
         if let observer { controller.removeObserver(observer) }
         if isCapturingShortcut { controller.endShortcutCapture(); onCaptureChanged?(false) }
+        // Stops the test sound when the HUD closes, whatever order objects are released in.
+        bootSoundPreview.stop()
     }
 
     // MARK: Lifecycle
@@ -210,11 +217,79 @@ final class HUDSettingsCanvas: HUDDesignCanvas {
             screen?.setValue(HUDDisplayPolicy.selectionTitle(configuration: self.config, displays: self.displays))
         }
         rows.append(row("screen", L10n.text("Display", "显示器"), [screen], page))
+        rows.append(bootSoundRow(page))
         // Battery alerts live on Display > Battery alert, and Modules on Display > Modules.
         rows.append(restoreRow(.system, page))
         stack(rows, in: page.layer, page: page, top: HUDMetric.headerHeight)
         header.configure(crumbs: ["SYSTEM"], code: "SYS-01", title: HUDModuleTitle("System", "系统设置"),
                          counter: HUDFormat.pad2(rows.count), showsBack: false)
+    }
+
+    // MARK: Boot sound (System)
+
+    /// The stored file name, File not found after the copy went missing, or None.
+    private var bootSoundTitle: String {
+        if let fileName = config.bootSoundFile {
+            return fileName
+        }
+        if config.bootSoundFileMissing {
+            return L10n.text("File not found", "找不到文件")
+        }
+        return L10n.text("None", "无")
+    }
+
+    /// The Boot sound dropdown with None and Choose audio file…, and a play button to its right.
+    private func bootSoundRow(_ page: HUDDesignPage) -> HUDRowPlate {
+        // A copied file deleted outside the app resets the setting before the controls read it.
+        if config.bootSoundFile != nil, !bootSoundStore.fileExists(config.bootSoundFile) {
+            controller.markBootSoundMissing()
+        }
+        let title = L10n.text("Boot sound", "启动音效")
+        let field = dropdown("bootSound", title, bootSoundTitle) { [weak self] anchor in
+            guard let self else { return }
+            let items = [
+                HUDMenu.Item(id: "none", title: L10n.text("None", "无"), selected: self.config.bootSoundFile == nil),
+                HUDMenu.Item(id: "choose", title: L10n.text("Choose audio file…", "选择音频文件…"), separatorBefore: true)
+            ]
+            self.openMenu(id: "bootSound", items: items, anchor: anchor) { [weak self] item in
+                guard let self else { return }
+                switch item.id {
+                case "none": self.clearBootSound()
+                case "choose": self.onChooseBootSound?()
+                default: break
+                }
+            }
+        }
+        let play = HUDIconButton(id: "bootSound:play", label: L10n.text("Play boot sound", "试听启动音效"),
+                                 icon: .play, style: .light, env: env)
+        play.isEnabled = config.bootSoundFile != nil
+        play.onActivate = { [weak self] in self?.playBootSoundPreview() }
+        binders.append { [weak self, weak field, weak play] in
+            guard let self else { return }
+            field?.setValue(self.bootSoundTitle)
+            play?.isEnabled = self.config.bootSoundFile != nil
+        }
+        return row("bootSound", title, [field.layer, play.layer], page, controls: [field, play])
+    }
+
+    /// None: clears the setting first, then deletes the copied file.
+    private func clearBootSound() {
+        bootSoundPreview.stop()
+        controller.update { $0.bootSoundFile = nil; $0.bootSoundFileMissing = false }
+        bootSoundStore.removeAll()
+    }
+
+    /// Stores the name of a file that was just copied into the boot sound store.
+    func setBootSound(fileName: String) {
+        bootSoundPreview.stop()
+        controller.update { $0.bootSoundFile = fileName; $0.bootSoundFileMissing = false }
+    }
+
+    /// Plays the copied file on the test player. It never starts the boot sound timer or touches the boot log.
+    private func playBootSoundPreview() {
+        if bootSoundPreview.play(fileName: config.bootSoundFile) == .missing {
+            controller.markBootSoundMissing()
+        }
     }
 
     private func openDisplayMenu(_ anchor: HUDControl) {
@@ -295,6 +370,11 @@ final class HUDSettingsCanvas: HUDDesignCanvas {
             guard let self else { return }
             if scope == .display { self.stagedLayout = (nil, nil, nil) } // A slider mid-drag must not show its old value.
             self.controller.restoreDefaults(scope)
+            // System restore already cleared the boot sound setting; this deletes the copied file.
+            if scope == .system {
+                self.bootSoundPreview.stop()
+                self.bootSoundStore.removeAll()
+            }
             self.toast(icon: .reset, copy.toast.english, copy.toast.chinese)
         }
     }
